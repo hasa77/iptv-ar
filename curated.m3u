@@ -127,7 +127,7 @@ https://stream.alabbassia.com/live/alabbassia/index.m3u8
 http://live2.alalam.ir/alalam.m3u8
 #EXTINF:-1 tvg-id="Al.Arabiya.HD.ae" tvg-logo="https://raw.githubusercontent.com/hasa77/iptv-ar/main/resources/logos/alarabiyaae.png" group-title="News",Alarabiya (1080p)
 https://live.alarabiya.net/alarabiapublish/alarabiya.smil/playlist.m3u8
-#EXTINF:-1 tvg-id="AlawlaTV.iq@SD" tvg-logo="https://i.imgur.com/3Kv0t3X.png" group-title="General",Alawla TV (720p)
+#EXTINF:-1 tvg-id="AlawlaTV.iq@SD" tvg-logo="https://i.imgur.com/3Kv0t3X.png" group-title="General",Alawla TV (1080p)
 https://live.alawla.tv/hls/stream.m3u8
 #EXTINF:-1 tvg-id="AlerthAlnabawi.jo" tvg-logo="https://raw.githubusercontent.com/hasa77/iptv-ar/main/resources/logos/alerthalnabawichanneljo.png" group-title="Religious",Alerth Alnabawi Channel (576p)
 http://82.212.74.2:8000/live/7307.m3u8
@@ -195,6 +195,8 @@ http://149.100.11.252:8000/play/a056/index.m3u8
 https://ch14.tv/live/ch4teendoc/playlist.m3u8
 #EXTINF:-1 tvg-id="ChadaTV.ma@SD" tvg-logo="https://raw.githubusercontent.com/hasa77/iptv-ar/main/resources/logos/chadatvma.png" group-title="General",Chada TV (720p)
 https://edge13.vedge.infomaniak.com/livecast/ik:chadatv/manifest.m3u8
+#EXTINF:-1 tvg-id="CloseUpChina.cn@SD" tvg-logo="https://i.imgur.com/Erol9gj.png" group-title="Culture;Documentary",Close-Up China (1080p)
+https://fastlive.cctvplus.com/out/v1/8b4721e0e55f41c0b6dc1f62a79f4a2d/index.m3u8
 #EXTINF:-1 tvg-id="CNBC.Arabiya.ae" tvg-logo="https://raw.githubusercontent.com/hasa77/iptv-ar/main/resources/logos/cnbcarabiyaae.png" group-title="Business",CNBC Arabiya (1080p)
 https://cnbc-live.akamaized.net/cnbc/master.m3u8
 #EXTINF:-1 tvg-id="DijlahTV.iq@SD" tvg-logo="https://raw.githubusercontent.com/hasa77/iptv-ar/main/resources/logos/dijlahtviq.png" group-title="News",Dijlah TV (1080p)
