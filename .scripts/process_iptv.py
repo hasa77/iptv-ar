@@ -2,9 +2,10 @@ import requests
 import re
 import gzip
 import xml.etree.ElementTree as ET
-import io
 import os
 import json
+import tempfile
+from xml.sax.saxutils import escape
 from collections import defaultdict
 
 M3U_URL = "https://iptv-org.github.io/iptv/languages/ara.m3u"
@@ -43,7 +44,8 @@ def load_id_map():
             blocked = {norm(k) for k, v in data.items() if v == ""}
             valid = {k: v for k, v in data.items() if v != ""}
             return valid, blocked
-    except:
+    except Exception as e:
+        print(f"⚠️ Could not read ID map: {e}")
         return {}, set()
 
 def load_logo_map():
@@ -53,13 +55,14 @@ def load_logo_map():
     try:
         with open(LOGO_MAP_PATH, 'r', encoding='utf-8') as f:
             return json.load(f)
-    except:
+    except Exception as e:
+        print(f"⚠️ Could not read logo map: {e}")
         return {}
 
 def download_logos(logo_map):
     if not os.path.exists(LOGOS_DIR):
         os.makedirs(LOGOS_DIR)
-        
+
     for n_id, url in logo_map.items():
         if '.svg' in url.lower(): continue
         ext = '.jpg' if ('.jpg' in url.lower() or '.jpeg' in url.lower()) else '.png'
@@ -111,48 +114,63 @@ def apply_logo(extinf, tid, tname):
         return re.sub(r'tvg-logo=\"[^\"]*\"', f'tvg-logo=\"{ext_url}\"', extinf)
     return extinf
 
-def load_epg_channels():
-    epg_exact, epg_norm = set(), {}
-    epg_programmes = defaultdict(list)
+def fetch_epg(url, path):
+    with requests.get(url, stream=True, timeout=60) as r:
+        r.raise_for_status()
+        with open(path, 'wb') as f:
+            for chunk in r.iter_content(1 << 20):
+                f.write(chunk)
 
-    for url in EPG_SOURCES:
-        print(f"📥 Loading EPG: {url.split('/')[-1]}")
+def iter_epg(path):
+    """Yield <channel> and <programme> elements one at a time, freeing each after use."""
+    with open(path, 'rb') as f:
+        gzipped = f.read(2) == b'\x1f\x8b'
+    with (gzip.open if gzipped else open)(path, 'rb') as f:
+        context = ET.iterparse(f, events=('start', 'end'))
+        _, root = next(context)
+        for event, el in context:
+            if event == 'end' and el.tag in ('channel', 'programme'):
+                yield el
+                root.clear()
+
+def load_epg_channels(folder):
+    epg_exact, epg_norm, paths = set(), {}, []
+    for i, url in enumerate(EPG_SOURCES):
+        name = url.split('/')[-1]
+        print(f"📥 Loading EPG: {name}")
+        path = os.path.join(folder, f"{i}.xml")
         try:
-            r = requests.get(url, timeout=60)
-            content = gzip.decompress(r.content) if r.content[:2] == b'\x1f\x8b' else r.content
-            content_str = content.decode('utf-8')
-
-            try:
-                ET.fromstring(content_str)
-            except:
-                print(f"[EPG ERROR] Malformed XML in {url}")
-                continue
-
-            for match in re.finditer(r'<channel id="([^"]+)"', content_str):
-                cid = match.group(1)
-                epg_exact.add(cid)
-                epg_norm[norm(cid)] = cid
-
-            for match in re.finditer(r'<programme[^>]*>.*?</programme>', content_str, re.DOTALL):
-                prog_xml = match.group(0)
-                cid_match = re.search(r'channel="([^"]+)"', prog_xml)
-                if cid_match:
-                    epg_programmes[cid_match.group(1)].append(prog_xml)
-
-            print(f"    ✅ Found {len(epg_exact)} channels")
+            fetch_epg(url, path)
+            ids = [el.get('id') for el in iter_epg(path) if el.tag == 'channel' and el.get('id')]
         except Exception as e:
             print(f"[EPG ERROR] Failed to load {url}: {e}")
+            continue
+        paths.append(path)
+        for cid in ids:
+            epg_exact.add(cid)
+            epg_norm[norm(cid)] = cid
+        print(f"    ✅ {len(ids)} channels")
+    return epg_exact, epg_norm, paths
 
-    return epg_exact, epg_norm, epg_programmes
+def load_programmes(paths, needed):
+    """Second pass: keep only the programmes for channels in the playlist."""
+    programmes = defaultdict(list)
+    for path in paths:
+        for el in iter_epg(path):
+            if el.tag == 'programme' and el.get('channel') in needed:
+                el.tail = None
+                programmes[el.get('channel')].append(ET.tostring(el, encoding='unicode'))
+    return programmes
 
-def main():
+def build(folder):
     download_logos(LOGO_MAP)
 
-    epg_exact, epg_norm, epg_progs = load_epg_channels()
+    epg_exact, epg_norm, epg_paths = load_epg_channels(folder)
     id_map_norm = {norm(k): v for k, v in ID_MAP.items()}
 
     print("\n📡 Fetching M3U...")
     r = requests.get(M3U_URL, timeout=30)
+    r.raise_for_status()
     lines = r.text.splitlines()
 
     kept, epg_needed = [], set()
@@ -175,7 +193,7 @@ def main():
 
         if is_excluded(tid, tname):
             continue
-        
+
         # BLOCKED CHANNEL → NO EPG
         if n in EPG_BLOCKED:
             blocked_count += 1
@@ -204,6 +222,9 @@ def main():
         extinf = apply_logo(extinf, tid, tname)
         kept.append((extinf, url))
 
+    print("📺 Collecting programmes...")
+    epg_progs = load_programmes(epg_paths, epg_needed)
+
     # OUTPUT
     with open(M3U_OUTPUT, 'w', encoding='utf-8') as f:
         f.write('#EXTM3U\n')
@@ -213,7 +234,8 @@ def main():
     with open(EPG_OUTPUT, 'w', encoding='utf-8') as f:
         f.write('<?xml version="1.0" encoding="utf-8"?>\n<tv>\n')
         for eid in sorted(epg_needed):
-            f.write(f'  <channel id="{eid}"><display-name>{eid}</display-name></channel>\n')
+            safe = escape(eid, {'"': '&quot;'})
+            f.write(f'  <channel id="{safe}"><display-name>{safe}</display-name></channel>\n')
         for eid in sorted(epg_needed):
             for prog in epg_progs.get(eid, []):
                 f.write(f'  {prog}\n')
@@ -222,6 +244,10 @@ def main():
     print(f"\n✅ Created {M3U_OUTPUT}")
     print(f"✅ Created {EPG_OUTPUT} ({matched_count} channels with EPG)")
     print(f"🚫 Blocked EPG for {blocked_count} channels")
+
+def main():
+    with tempfile.TemporaryDirectory() as folder:
+        build(folder)
 
 if __name__ == '__main__':
     main()
