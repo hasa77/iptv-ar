@@ -59,6 +59,11 @@ def load_logo_map():
         print(f"⚠️ Could not read logo map: {e}")
         return {}
 
+def is_image(data):
+    """True if the bytes start like a PNG, JPEG, GIF or WebP file."""
+    return (data.startswith((b'\x89PNG\r\n\x1a\n', b'\xff\xd8\xff', b'GIF87a', b'GIF89a'))
+            or (data[:4] == b'RIFF' and data[8:12] == b'WEBP'))
+
 def download_logos(logo_map):
     if not os.path.exists(LOGOS_DIR):
         os.makedirs(LOGOS_DIR)
@@ -68,6 +73,13 @@ def download_logos(logo_map):
         if url.split('?')[0].lower().endswith('.svg'): continue
         ext = '.jpg' if ('.jpg' in url.lower() or '.jpeg' in url.lower()) else '.png'
         local_file = os.path.join(LOGOS_DIR, f"{n_id}{ext}")
+        # Remove a previously saved file that isn't an image, so it is tried again
+        if os.path.exists(local_file):
+            with open(local_file, 'rb') as f:
+                valid = is_image(f.read(12))
+            if not valid:
+                print(f"🗑️ Removing bad logo: {n_id}{ext}")
+                os.remove(local_file)
         if not os.path.exists(local_file):
             print(f"📥 Downloading logo: {n_id}{ext}")
             download_logo(url, local_file)
@@ -95,6 +107,9 @@ def download_logo(url, local_path):
         r = requests.get(url, headers={'User-Agent': 'Mozilla/5.0'}, timeout=10)
         if r.status_code != 200:
             print(f"⚠️ Download failed ({r.status_code}) for {url}")
+            return False
+        if not is_image(r.content):
+            print(f"⚠️ Not an image, skipped: {url}")
             return False
         with open(local_path, 'wb') as f:
             f.write(r.content)
