@@ -5,6 +5,7 @@ import xml.etree.ElementTree as ET
 import os
 import json
 import tempfile
+from datetime import datetime, timedelta, timezone
 from xml.sax.saxutils import escape
 from collections import defaultdict
 
@@ -104,7 +105,7 @@ def is_excluded(tvg_id, name=''):
 
 def download_logo(url, local_path):
     try:
-        r = requests.get(url, headers={'User-Agent': 'Mozilla/5.0'}, timeout=10)
+        r = requests.get(url, headers={'User-Agent': 'iptv-ar/1.0 (https://github.com/hasa77/iptv-ar)'}, timeout=10)
         if r.status_code != 200:
             print(f"⚠️ Download failed ({r.status_code}) for {url}")
             return False
@@ -149,31 +150,69 @@ def iter_epg(path):
                 yield el
                 root.clear()
 
+def is_current(stop, now):
+    """True if a guide time such as '20261226180000 +0000' is still in the future."""
+    try:
+        return datetime.strptime(stop, '%Y%m%d%H%M%S %z') > now
+    except (TypeError, ValueError):
+        return False
+
 def load_epg_channels(folder):
-    epg_exact, epg_norm, paths = set(), {}, []
+    """Index every feed. EPG_SOURCES order is the order of preference."""
+    index = defaultdict(list)   # normalised ID -> [(feed number, ID), ...]
+    live, on_now, paths = set(), {}, {}
+    now = datetime.now(timezone.utc)
     for i, url in enumerate(EPG_SOURCES):
         name = url.split('/')[-1]
         print(f"📥 Loading EPG: {name}")
         path = os.path.join(folder, f"{i}.xml")
         try:
             fetch_epg(url, path)
-            ids = [el.get('id') for el in iter_epg(path) if el.tag == 'channel' and el.get('id')]
+            ids, feed_live, feed_now = [], set(), {}
+            for el in iter_epg(path):
+                if el.tag == 'channel':
+                    if el.get('id'):
+                        ids.append(el.get('id'))
+                elif is_current(el.get('stop'), now):
+                    cid = el.get('channel')
+                    feed_live.add((i, cid))
+                    if not is_current(el.get('start'), now):
+                        feed_now[(i, cid)] = el.findtext('title') or ''
         except Exception as e:
             print(f"[EPG ERROR] Failed to load {url}: {e}")
             continue
-        paths.append(path)
+        paths[i] = path
+        live |= feed_live
+        on_now.update(feed_now)
         for cid in ids:
-            epg_exact.add(cid)
-            epg_norm[norm(cid)] = cid
+            index[norm(cid)].append((i, cid))
         print(f"    ✅ {len(ids)} channels")
-    return epg_exact, epg_norm, paths
+    return index, live, on_now, paths
 
-def load_programmes(paths, needed):
-    """Second pass: keep only the programmes for channels in the playlist."""
+def choose_epg(index, live, keys):
+    """First match with current listings, otherwise the first match at all."""
+    found = [c for key in keys for c in index.get(key, [])]
+    return next((c for c in found if c in live), found[0] if found else None)
+
+def report_choice(name, choice, index, on_now):
+    """Show in the log where another feed disagrees about what is on now."""
+    others = [c for c in index.get(norm(choice[1]), [])
+              if c != choice and c in on_now and on_now[c] != on_now.get(choice)]
+    if not others:
+        return
+    print(f"🔎 {name}")
+    for feed, cid in [choice] + others:
+        mark = "USING" if (feed, cid) == choice else "other"
+        print(f"    {mark}: {EPG_SOURCES[feed].split('/')[-1]} → {on_now.get((feed, cid), '(nothing)')}")
+
+def load_programmes(paths, chosen):
+    """Keep each channel's programmes from its chosen feed only."""
     programmes = defaultdict(list)
-    for path in paths:
+    cutoff = datetime.now(timezone.utc) - timedelta(days=2)   # drop older listings
+    for i, path in paths.items():
         for el in iter_epg(path):
-            if el.tag == 'programme' and el.get('channel') in needed:
+            if (el.tag == 'programme' and chosen.get(el.get('channel')) == i
+                    and is_current(el.get('stop'), cutoff)):
                 el.tail = None
                 programmes[el.get('channel')].append(ET.tostring(el, encoding='unicode'))
     return programmes
@@ -181,7 +220,7 @@ def load_programmes(paths, needed):
 def build(folder):
     download_logos(LOGO_MAP)
 
-    epg_exact, epg_norm, epg_paths = load_epg_channels(folder)
+    index, live, on_now, epg_paths = load_epg_channels(folder)
     id_map_norm = {norm(k): v for k, v in ID_MAP.items()}
 
     print("\n📡 Fetching M3U...")
@@ -189,7 +228,7 @@ def build(folder):
     r.raise_for_status()
     lines = r.text.splitlines()
 
-    kept, epg_needed = [], set()
+    kept, chosen = [], {}   # chosen: guide ID -> feed number
     matched_count = 0
     blocked_count = 0
 
@@ -229,29 +268,29 @@ def build(folder):
             kept.append((extinf, url))
             continue
 
-        # MATCHING
-        epg_id = None
-        if tid in epg_exact:
-            epg_id = tid
-        if not epg_id:
-            epg_id = epg_norm.get(n)
-        if not epg_id:
-            epg_id = id_map_norm.get(n)
+        # MATCHING: the channel's own ID first, then your id_map entry
+        keys = [n]
+        if n in id_map_norm:
+            keys.append(norm(id_map_norm[n]))
+        choice = choose_epg(index, live, keys)
 
         # BLOCK EPG ID ITSELF
-        if epg_id and norm(epg_id) in EPG_BLOCKED:
-            epg_id = None
+        if choice and norm(choice[1]) in EPG_BLOCKED:
+            choice = None
 
-        if epg_id:
-            epg_needed.add(epg_id)
+        if choice:
+            feed, epg_id = choice
+            chosen.setdefault(epg_id, feed)
             extinf = re.sub(r'tvg-id="[^"]*"', f'tvg-id="{epg_id}"', extinf)
             matched_count += 1
+            report_choice(extinf.rsplit('"', 1)[-1].lstrip(' ,'), choice, index, on_now)
 
         extinf = apply_logo(extinf, tid, tname)
         kept.append((extinf, url))
 
     print("📺 Collecting programmes...")
-    epg_progs = load_programmes(epg_paths, epg_needed)
+    epg_progs = load_programmes(epg_paths, chosen)
+    epg_needed = set(chosen)
 
     # OUTPUT
     with open(M3U_OUTPUT, 'w', encoding='utf-8') as f:
