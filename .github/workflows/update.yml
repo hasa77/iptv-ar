@@ -38,7 +38,7 @@ jobs:
         run: pip install requests
 
       - name: Run filter script
-        run: python .scripts/process_iptv.py
+        run: python -u .scripts/process_iptv.py
 
       - name: Commit and Push
         run: |
