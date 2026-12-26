@@ -64,7 +64,8 @@ def download_logos(logo_map):
         os.makedirs(LOGOS_DIR)
 
     for n_id, url in logo_map.items():
-        if '.svg' in url.lower(): continue
+        # Skip real SVG files only, not PNG thumbnails made from them
+        if url.split('?')[0].lower().endswith('.svg'): continue
         ext = '.jpg' if ('.jpg' in url.lower() or '.jpeg' in url.lower()) else '.png'
         local_file = os.path.join(LOGOS_DIR, f"{n_id}{ext}")
         if not os.path.exists(local_file):
@@ -184,12 +185,24 @@ def build(folder):
             i += 1
             continue
 
-        extinf, url = line, lines[i+1]
-        i += 2
+        # Some channels have #EXTVLCOPT lines between #EXTINF and the address: keep them all
+        extinf = line
+        i += 1
+        entry = []
+        while i < len(lines) and not lines[i].startswith('#EXTINF'):
+            entry.append(lines[i])
+            i += 1
+            if entry[-1].strip() and not entry[-1].startswith('#'):
+                break
+        url = "\n".join(entry)
 
         tid = re.search(r'tvg-id="([^"]*)"', extinf).group(1)
         tname = re.search(r'tvg-name="([^"]*)"', extinf).group(1) if 'tvg-name="' in extinf else ''
         n = norm(tid)
+
+        # No ID: check the channel's displayed name against the block words instead
+        if not tid and not tname:
+            tname = extinf.rsplit('"', 1)[-1].lstrip(' ,')
 
         if is_excluded(tid, tname):
             continue
