@@ -33,6 +33,7 @@ def strip_quality(s):
 
 def norm(s):
     s = strip_quality(s)
+    s = re.sub(r'^[A-Z]{2}:\.', '', s)   # some guide IDs start with a prefix like "EN:."
     return re.sub(r'[^a-z0-9]', '', s.lower())
 
 def load_id_map():
