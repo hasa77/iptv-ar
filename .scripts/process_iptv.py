@@ -232,6 +232,7 @@ def build(folder):
     kept, chosen = [], {}   # chosen: guide ID -> feed number
     matched_count = 0
     blocked_count = 0
+    unmatched = []
 
     i = 0
     while i < len(lines):
@@ -285,6 +286,8 @@ def build(folder):
             extinf = re.sub(r'tvg-id="[^"]*"', f'tvg-id="{epg_id}"', extinf)
             matched_count += 1
             report_choice(extinf.rsplit('"', 1)[-1].lstrip(' ,'), choice, index, on_now)
+        else:
+            unmatched.append((extinf.rsplit('"', 1)[-1].lstrip(' ,'), tid))
 
         extinf = apply_logo(extinf, tid, tname)
         kept.append((extinf, url))
@@ -312,6 +315,10 @@ def build(folder):
     print(f"\n✅ Created {M3U_OUTPUT}")
     print(f"✅ Created {EPG_OUTPUT} ({matched_count} channels with EPG)")
     print(f"🚫 Blocked EPG for {blocked_count} channels")
+    print(f"::group::❌ {len(unmatched)} channels without EPG match")
+    for name, tid in sorted(unmatched):
+        print(f"   {name}  |  {tid}")
+    print("::endgroup::")
 
 def main():
     with tempfile.TemporaryDirectory() as folder:
