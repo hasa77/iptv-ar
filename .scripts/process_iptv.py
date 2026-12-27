@@ -5,6 +5,7 @@ import xml.etree.ElementTree as ET
 import os
 import json
 import tempfile
+import time
 from datetime import datetime, timedelta, timezone
 from xml.sax.saxutils import escape
 from collections import defaultdict
@@ -132,12 +133,20 @@ def apply_logo(extinf, tid, tname):
         return re.sub(r'tvg-logo=\"[^\"]*\"', f'tvg-logo=\"{ext_url}\"', extinf)
     return extinf
 
-def fetch_epg(url, path):
-    with requests.get(url, stream=True, timeout=60) as r:
-        r.raise_for_status()
-        with open(path, 'wb') as f:
-            for chunk in r.iter_content(1 << 20):
-                f.write(chunk)
+def fetch_epg(url, path, attempts=3):
+    for attempt in range(1, attempts + 1):
+        try:
+            with requests.get(url, stream=True, timeout=60) as r:
+                r.raise_for_status()
+                with open(path, 'wb') as f:
+                    for chunk in r.iter_content(1 << 20):
+                        f.write(chunk)
+            return
+        except requests.RequestException as e:
+            if attempt == attempts:
+                raise
+            print(f"    ⚠️ Attempt {attempt} failed ({e}), retrying...")
+            time.sleep(10)
 
 def iter_epg(path):
     """Yield <channel> and <programme> elements one at a time, freeing each after use."""
