@@ -155,10 +155,16 @@ def iter_epg(path):
     with (gzip.open if gzipped else open)(path, 'rb') as f:
         context = ET.iterparse(f, events=('start', 'end'))
         _, root = next(context)
-        for event, el in context:
-            if event == 'end' and el.tag in ('channel', 'programme'):
-                yield el
-                root.clear()
+        try:
+            for event, el in context:
+                if event == 'end' and el.tag in ('channel', 'programme'):
+                    yield el
+                    root.clear()
+        except ET.ParseError as e:
+            # Extra content after the closing tag: the guide before it was read in full
+            if not str(e).startswith('junk after document element'):
+                raise
+            print(f"    ⚠️ Ignoring extra content at the end of the feed ({e})")
 
 def is_current(stop, now):
     """True if a guide time such as '20261226180000 +0000' is still in the future."""
